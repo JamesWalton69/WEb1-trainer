@@ -56,6 +56,7 @@ export default function WorkoutEngine() {
   const [countdownMax, setCountdownMax] = useState(0);
   const [repIndex, setRepIndex] = useState(1);
   const [inWarmup, setInWarmup] = useState(false);
+  const [studioHudStats, setStudioHudStats] = useState(null);
   const halfSpokenRef = useRef(false);
 
   const pausedRef = useRef(false);
@@ -454,16 +455,29 @@ export default function WorkoutEngine() {
   // is not counting anything reads as "still running".
   const fieldActive = !paused && isPhaseActive(phase);
   const showChrome = !CHROME_FREE_PHASES.includes(phase);
+  const isIntroPhase = phase === 'GET READY' || phase === 'WARM-UP';
   const isNextPhase = phase.startsWith('NEXT:');
   const isTransitionPhase = phase === 'TRANSITION';
   const nextUpEx = activeWorkout[exIndex + 1] || null;
-  const previewExName = isTransitionPhase ? nextUpEx?.name : currentEx?.name;
-  const previewTotalReps = isTransitionPhase ? (nextUpEx?.reps || 1) : (currentEx?.reps || 1);
-  const show3DCanvas = Boolean(previewExName) && (showChrome || isNextPhase || isTransitionPhase);
+  const previewExName = (isIntroPhase || isTransitionPhase) ? nextUpEx?.name : currentEx?.name;
+  const previewTotalReps = (isIntroPhase || isTransitionPhase) ? (nextUpEx?.reps || 1) : (currentEx?.reps || 1);
+  const show3DCanvas = Boolean(previewExName) && (showChrome || isIntroPhase || isNextPhase || isTransitionPhase);
+  const studioConfig = previewExName ? resolveExerciseConfig(previewExName) : null;
+  const studioStepFallback = studioConfig?.steps?.[0] || null;
+  const studioRoleLabel = isIntroPhase ? 'Up first' : isTransitionPhase ? 'Up next' : 'Live form';
   const hasRemaining = activeWorkout.length > exIndex + 1;
-  const ringBox = show3DCanvas ? 116 : 150;
+  // Collapse consecutive identical exercises cleanly into compact counts for the horizontal strip
+  const remainingItems = [];
+  if (hasRemaining) {
+    for (const ex of activeWorkout.slice(exIndex + 1)) {
+      const prev = remainingItems[remainingItems.length - 1];
+      if (prev && prev.name === ex.name) prev.count += 1;
+      else remainingItems.push({ name: ex.name, count: 1 });
+    }
+  }
+  const ringBox = 140;
   const ringCenter = ringBox / 2;
-  const ringRadius = show3DCanvas ? 44 : 56;
+  const ringRadius = 52;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringProgress = countdownMax > 0 ? countdown / countdownMax : 0;
   const ringDashOffset = ringCircumference * (1 - ringProgress);
@@ -554,106 +568,148 @@ export default function WorkoutEngine() {
           </button>
         </div>
       </div>
-      {/* Main focus card */}
-      <div className={`workout-card${show3DCanvas ? ' has-3d' : ''}`}>
-        {currentEx && showChrome && (
-          <h2 style={{
-            fontSize: 'clamp(1rem, 3.6vw, 1.28rem)', fontWeight: 800,
-            textTransform: 'uppercase', letterSpacing: '0.06em',
-            color: 'rgba(255,255,255,0.9)', marginBottom: '10px',
-            textAlign: 'center', maxWidth: '100%', overflowWrap: 'break-word',
-          }}>
-            {currentEx.name}
-          </h2>
-        )}
-
-        {show3DCanvas && (
-          <div className="workout-3d-wrap">
-            <ExerciseCanvas3D
-              exerciseName={previewExName}
-              phase={phase}
-              countdown={countdown}
-              countdownMax={countdownMax}
-              paused={paused}
-              repIndex={isNextPhase || isTransitionPhase ? 1 : repIndex}
-              totalReps={previewTotalReps}
-              onExpand={() => {
-                setPaused(true);
-                setShow3DModal(true);
-              }}
-              height="clamp(150px, 22dvh, 205px)"
-              compact={true}
-            />
-          </div>
-        )}
-
-        {countdown > 0 && (
-          <div className="countdown-container" style={{ marginBottom: show3DCanvas ? '10px' : '20px' }}>
-            <svg width={ringBox} height={ringBox} className="progress-ring" aria-hidden="true">
-              <circle
-                className="progress-ring__circle-bg"
-                cx={ringCenter} cy={ringCenter} r={ringRadius} strokeWidth="7"
-                style={{ stroke: 'rgba(0,0,0,0.28)' }}
-              />
-              <circle
-                className="progress-ring__circle"
-                cx={ringCenter} cy={ringCenter} r={ringRadius} strokeWidth="7"
-                stroke="rgba(255,255,255,0.95)"
-                strokeDasharray={ringCircumference}
-                strokeDashoffset={ringDashOffset}
-              />
-            </svg>
-            <span
-              className="countdown-text"
-              style={{ fontSize: show3DCanvas ? 'clamp(1.7rem, 7vw, 2.2rem)' : 'clamp(2rem, 9vw, 2.75rem)' }}
-              aria-live="off"
-            >
-              {countdown}
+      {/* Main 2-Zone Stage: Left = Timer & Controls, Right = Live 3D Form Studio */}
+      <div className={`workout-stage${show3DCanvas ? ' has-3d' : ''}`}>
+        <div className={`workout-card${show3DCanvas ? ' has-3d' : ''}`}>
+          {currentEx && showChrome && (
+            <h2 className="workout-card-ex-title">
+              {currentEx.name}
+            </h2>
+          )}
+          {!showChrome && isIntroPhase && nextUpEx && (
+            <span className="pill" style={{ marginBottom: '12px', background: 'rgba(255,255,255,0.12)', borderColor: 'rgba(255,255,255,0.22)', color: 'var(--text-primary)' }}>
+              Up first · {nextUpEx.name}
             </span>
-          </div>
-        )}
-
-        {restQuote && (phase === 'REST' || phase === 'TRANSITION') && (
-          <div className="workout-quote-wrap" style={{ maxWidth: '440px', textAlign: 'center', marginBottom: '16px', padding: '0 8px' }}>
-            <p style={{ fontStyle: 'italic', color: 'rgba(255,255,255,0.85)', fontSize: '0.95rem', marginBottom: '4px' }}>
-              "{restQuote.text}"
-            </p>
-            <p style={{ color: 'var(--text-muted)', fontSize: '0.8rem' }}>({restQuote.author})</p>
-          </div>
-        )}
-
-        {/* The one thing you read from across the room. aria-live so a screen
-            reader announces each phase without the countdown spamming it. */}
-        <h1 className="workout-phase" aria-live="polite">
-          {paused ? 'PAUSED' : phase}
-        </h1>
-
-        <p className="workout-sub">
-          {paused ? 'Tap play or press SPACE to resume' : subInfo}
-        </p>
-
-        <div style={{
-          display: 'flex', alignItems: 'center', justifyContent: 'center',
-          gap: '14px', marginTop: show3DCanvas ? '16px' : '24px',
-        }}>
-          {inWarmup && (
-            <button
-              onClick={() => { skipWarmupRef.current = true; }}
-              className="btn btn-ghost"
-              style={{ background: 'var(--surface-2)', borderColor: 'var(--surface-3)', color: 'var(--text-primary)' }}
-            >
-              <SkipForward size={18} /> Skip
-            </button>
           )}
 
-          <button
-            onClick={togglePause}
-            className="workout-primary-btn"
-            aria-label={paused ? 'Resume workout' : 'Pause workout'}
-          >
-            {paused ? <Play size={30} /> : <Pause size={30} />}
-          </button>
+          {countdown > 0 && (
+            <div className="countdown-container" style={{ marginBottom: '16px' }}>
+              <svg width={ringBox} height={ringBox} className="progress-ring" aria-hidden="true">
+                <circle
+                  className="progress-ring__circle-bg"
+                  cx={ringCenter} cy={ringCenter} r={ringRadius} strokeWidth="7"
+                  style={{ stroke: 'rgba(0,0,0,0.28)' }}
+                />
+                <circle
+                  className="progress-ring__circle"
+                  cx={ringCenter} cy={ringCenter} r={ringRadius} strokeWidth="7"
+                  stroke="rgba(255,255,255,0.95)"
+                  strokeDasharray={ringCircumference}
+                  strokeDashoffset={ringDashOffset}
+                />
+              </svg>
+              <span
+                className="countdown-text"
+                style={{ fontSize: 'clamp(1.9rem, 7.5vw, 2.55rem)' }}
+                aria-live="off"
+              >
+                {countdown}
+              </span>
+            </div>
+          )}
+
+          {restQuote && (phase === 'REST' || phase === 'TRANSITION') && (
+            <div className="workout-quote-wrap" style={{ maxWidth: '440px', textAlign: 'center', marginBottom: '14px', padding: '0 8px' }}>
+              <p style={{ fontStyle: 'italic', color: 'rgba(255,255,255,0.85)', fontSize: '0.92rem', marginBottom: '4px' }}>
+                "{restQuote.text}"
+              </p>
+              <p style={{ color: 'var(--text-muted)', fontSize: '0.78rem' }}>({restQuote.author})</p>
+            </div>
+          )}
+
+          {/* The one thing you read from across the room. aria-live so a screen
+              reader announces each phase without the countdown spamming it. */}
+          <h1 className="workout-phase" aria-live="polite">
+            {paused ? 'PAUSED' : phase}
+          </h1>
+
+          <p className="workout-sub">
+            {paused ? 'Tap play or press SPACE to resume' : subInfo}
+          </p>
+
+          <div className="workout-controls-row">
+            {inWarmup && (
+              <button
+                onClick={() => { skipWarmupRef.current = true; }}
+                className="btn btn-ghost"
+                style={{ background: 'var(--surface-2)', borderColor: 'var(--surface-3)', color: 'var(--text-primary)' }}
+              >
+                <SkipForward size={18} /> Skip
+              </button>
+            )}
+
+            <button
+              onClick={togglePause}
+              className="workout-primary-btn"
+              aria-label={paused ? 'Resume workout' : 'Pause workout'}
+            >
+              {paused ? <Play size={30} /> : <Pause size={30} />}
+            </button>
+          </div>
         </div>
+
+        {show3DCanvas && (
+          <section className="workout-studio-panel" aria-label="Live 3D Form Studio">
+            <div className="workout-studio-header">
+              <div className="workout-studio-title-wrap">
+                <span className="workout-studio-role">{studioRoleLabel}</span>
+                <span className="workout-studio-ex">{previewExName}</span>
+                {studioConfig?.category && (
+                  <span className="workout-studio-cat">{studioConfig.category}</span>
+                )}
+              </div>
+              <button
+                type="button"
+                className="exercise3d-btn-icon"
+                onClick={() => {
+                  setPaused(true);
+                  setShow3DModal(true);
+                }}
+                title="Open full 3D Form Guide"
+                aria-label="Expand 3D Form Studio guide"
+              >
+                <Sparkles size={13} className="text-accent" />
+                <span>Full Guide</span>
+              </button>
+            </div>
+
+            <div className="workout-studio-viewport">
+              <ExerciseCanvas3D
+                exerciseName={previewExName}
+                phase={phase}
+                countdown={countdown}
+                countdownMax={countdownMax}
+                paused={paused}
+                repIndex={isIntroPhase || isNextPhase || isTransitionPhase ? 1 : repIndex}
+                totalReps={previewTotalReps}
+                onExpand={() => {
+                  setPaused(true);
+                  setShow3DModal(true);
+                }}
+                height="100%"
+                compact={false}
+                showCueCard={false}
+                onStatsChange={setStudioHudStats}
+              />
+            </div>
+
+            <div className="workout-studio-cue-bar">
+              <div className="workout-studio-cue-main">
+                <span className="workout-studio-cue-step">
+                  {studioHudStats?.activeStep || studioStepFallback?.title || previewExName}
+                </span>
+                <span className="workout-studio-cue-text">
+                  {studioHudStats?.formCue || studioStepFallback?.cue || 'Maintain steady tempo and braced alignment.'}
+                </span>
+              </div>
+              {studioConfig?.primaryMuscle && (
+                <span className="workout-studio-muscle">
+                  {studioConfig.primaryMuscle}
+                </span>
+              )}
+            </div>
+          </section>
+        )}
       </div>
       {/* Bottom rail: status line, plus the music toggle. Centred rather than
           corner-pinned so nothing sits under a thumb wrapped around the phone. */}
@@ -727,12 +783,14 @@ export default function WorkoutEngine() {
         </div>
       </div>
 
-      {/* Remaining exercises, pinned to the side when items follow. */}
-      {hasRemaining && (
-        <div className="workout-remaining">
+      {/* Compact horizontal Remaining pill strip below the two columns */}
+      {remainingItems.length > 0 && (
+        <div className="workout-remaining" aria-label="Remaining exercises">
           <span className="workout-remaining-title">Remaining</span>
-          {activeWorkout.slice(exIndex + 1).map((ex, j) => (
-            <span key={j} className="workout-remaining-item">{ex.name}</span>
+          {remainingItems.map((item, j) => (
+            <span key={`${item.name}-${j}`} className="workout-remaining-item">
+              {item.name}{item.count > 1 ? ` ×${item.count}` : ''}
+            </span>
           ))}
         </div>
       )}
