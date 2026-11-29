@@ -51,6 +51,11 @@ server/data/
 deploy/.htpasswd
 .htpasswd
 
+# Intermediate 3D pipeline cache / bytecode (human_athlete_hq.glb backup stays tracked)
+__pycache__/
+*.py[cod]
+assets_raw/human_athlete_pre_draco.glb
+
 # Agent scratch
 .kilo/
 .claude/

@@ -3,7 +3,7 @@ import { useNavigate } from 'react-router-dom';
 import {
   Play, PlusCircle, Activity, Calendar, Flame,
   TrendingUp, Zap, Award, Edit2, Trash2, Dumbbell, X,
-  Trophy, Shield, Clock, CheckCircle2, Star, Sparkles
+  Trophy, Shield, Clock, CheckCircle2, Star, Sparkles, Eye
 } from 'lucide-react';
 
 const BADGE_ICONS = {
@@ -80,6 +80,16 @@ export default function Dashboard() {
     }
     loadData();
   }, [userId]);
+
+  useEffect(() => {
+    const onKeyDown = (e) => {
+      if (e.key === 'Escape' && showPlanModal && !show3DStudio) {
+        setShowPlanModal(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [showPlanModal, show3DStudio]);
 
   const handleChangeName = () => {
     const next = window.prompt('Display name', userName === 'Athlete' ? '' : userName);
@@ -257,7 +267,7 @@ export default function Dashboard() {
                         <Calendar size={18} /> {weeklyCalisthenicsPlan.title}
                       </h4>
                       <div style={{ display: 'flex', gap: '6px', flexWrap: 'wrap', marginBottom: '0.6rem' }}>
-                        <span className="pill">{weeklyCalisthenicsPlan.equipment}</span>
+                        <span className="pill pill-wrap">{weeklyCalisthenicsPlan.equipment}</span>
                         <span className="pill">{weeklyCalisthenicsPlan.workoutTime}</span>
                       </div>
                       <p style={{ fontSize: '0.86rem', color: 'var(--text-secondary)', lineHeight: 1.5, marginBottom: '0.35rem' }}>
@@ -428,7 +438,8 @@ export default function Dashboard() {
                   width: '100%', maxWidth: '760px',
                   // dvh so the sheet is not taller than the visible viewport on
                   // mobile Safari, which would hide its own scroll end.
-                  maxHeight: '86dvh', overflowY: 'auto',
+                  maxHeight: '88dvh', overflowY: 'auto',
+                  overscrollBehavior: 'contain',
                   WebkitOverflowScrolling: 'touch', position: 'relative',
                   paddingTop: '3.25rem',
                 }}
@@ -494,18 +505,94 @@ export default function Dashboard() {
                           {resolvedDay.workout?.length > 0 && (
                             <div style={{ marginBottom: resolvedDay.core?.length > 0 ? '0.65rem' : 0 }}>
                               <p style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: '0.35rem' }}>Workout</p>
-                              {getProgressionDisplayList(applyProgression(resolvedDay.executableRoutine, progressionModifiers)).map((item) => (
-                                <p key={item} style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>{item}</p>
-                              ))}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                {getProgressionDisplayList(applyProgression(resolvedDay.executableRoutine, progressionModifiers)).map((item) => {
+                                  const exName = item.split(' — ')[0];
+                                  return (
+                                    <div
+                                      key={item}
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        gap: '10px',
+                                        padding: '4px 0',
+                                      }}
+                                    >
+                                      <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.4, minWidth: 0 }}>
+                                        {item}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="btn btn-ghost"
+                                        style={{
+                                          minHeight: '36px',
+                                          padding: '6px 11px',
+                                          fontSize: '0.74rem',
+                                          gap: '5px',
+                                          flexShrink: 0,
+                                          color: 'var(--accent-light)',
+                                          borderColor: 'rgba(15, 185, 166, 0.32)',
+                                        }}
+                                        aria-label={`Preview 3D form for ${exName}`}
+                                        onClick={() => {
+                                          setSelected3DEx(exName);
+                                          setShow3DStudio(true);
+                                        }}
+                                      >
+                                        <Eye size={13} /> 3D
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
                             </div>
                           )}
 
                           {resolvedDay.core?.length > 0 && (
                             <div>
                               <p style={{ fontSize: '0.8rem', fontWeight: 600, marginBottom: '0.35rem' }}>Core</p>
-                              {resolvedDay.core.map((item) => (
-                                <p key={item} style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.5 }}>{item}</p>
-                              ))}
+                              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                                {resolvedDay.core.map((item) => {
+                                  const coreName = item.split(' — ')[0].trim();
+                                  return (
+                                    <div
+                                      key={item}
+                                      style={{
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'space-between',
+                                        gap: '10px',
+                                        padding: '4px 0',
+                                      }}
+                                    >
+                                      <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', lineHeight: 1.4, minWidth: 0 }}>
+                                        {item}
+                                      </span>
+                                      <button
+                                        type="button"
+                                        className="btn btn-ghost"
+                                        style={{
+                                          minHeight: '36px',
+                                          padding: '6px 11px',
+                                          fontSize: '0.74rem',
+                                          gap: '5px',
+                                          flexShrink: 0,
+                                          color: 'var(--accent-light)',
+                                          borderColor: 'rgba(15, 185, 166, 0.32)',
+                                        }}
+                                        aria-label={`Preview 3D form for ${coreName}`}
+                                        onClick={() => {
+                                          setSelected3DEx(coreName);
+                                          setShow3DStudio(true);
+                                        }}
+                                      >
+                                        <Eye size={13} /> 3D
+                                      </button>
+                                    </div>
+                                  );
+                                })}
+                              </div>
                             </div>
                           )}
                         </div>

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, Save, Plus, Trash2, GripVertical, RotateCcw, Wand2,
-         ChevronUp, ChevronDown } from 'lucide-react';
+         ChevronUp, ChevronDown, Eye } from 'lucide-react';
 import { saveCustomWorkout, LOCAL_USER_ID } from '../lib/localStore';
+import FormPreviewModal from '../components/exercise3d/FormPreviewModal';
 
 // Spelled the way src/lib/workout-routine.json spells them. Progression keys are
 // normalized (see lib/exerciseKey.js) so "Pushups" and "Push-ups" would share a
@@ -48,6 +49,7 @@ export default function WorkoutBuilder() {
   // Smart Generator State
   const [showSmartGen, setShowSmartGen] = useState(false);
   const [smartPrompt, setSmartPrompt] = useState("");
+  const [previewEx, setPreviewEx] = useState(null);
 
   const addExercise = () => {
     setExercises([...exercises, { name: "Pushups", reps: 10, tension: 2, reset: 0.5 }]);
@@ -345,14 +347,28 @@ export default function WorkoutBuilder() {
                 ))}
               </div>
 
-              <button
-                className="btn btn-icon"
-                onClick={() => removeExercise(i)}
-                aria-label={`Remove ${ex.name}`}
-                style={{ flexShrink: 0, color: 'var(--danger)' }}
-              >
-                <Trash2 size={18} />
-              </button>
+              <div className="builder-row-actions">
+                <button
+                  type="button"
+                  className="btn btn-icon"
+                  onClick={() => setPreviewEx(ex.name)}
+                  aria-label={`Preview 3D form for ${ex.name}`}
+                  title={`3D Form Preview: ${ex.name}`}
+                  style={{ flexShrink: 0, color: 'var(--accent-light)' }}
+                >
+                  <Eye size={17} />
+                </button>
+
+                <button
+                  type="button"
+                  className="btn btn-icon"
+                  onClick={() => removeExercise(i)}
+                  aria-label={`Remove ${ex.name}`}
+                  style={{ flexShrink: 0, color: 'var(--danger)' }}
+                >
+                  <Trash2 size={18} />
+                </button>
+              </div>
             </div>
           ))}
 
@@ -399,6 +415,12 @@ export default function WorkoutBuilder() {
           </p>
         )}
       </div>
+
+      <FormPreviewModal
+        isOpen={Boolean(previewEx)}
+        onClose={() => setPreviewEx(null)}
+        initialExercise={previewEx || 'Push-ups'}
+      />
     </div>
   );
 }

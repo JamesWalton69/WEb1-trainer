@@ -1,15 +1,15 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { createAnatomicalMannequin, loadRiggedHumanAthlete } from './AnatomicalMannequin';
+import {
+  createAnatomicalMannequin,
+  loadRiggedHumanAthlete,
+  loadExerciseClips,
+  updateRigProps,
+} from './AnatomicalMannequin';
 import { updateKinematics } from './kinematics';
+import { resolveExerciseConfig } from './exerciseCatalog';
 import FormOverlayHUD from './FormOverlayHUD';
-
-const VIEW_PRESETS = [
-  { name: '3/4 View', pos: [1.25, 1.4, 2.1], target: [0, 1.05, 0] },
-  { name: 'Side Profile', pos: [2.3, 1.3, 0.1], target: [0, 1.05, 0] },
-  { name: 'Front View', pos: [0, 1.3, 2.4], target: [0, 1.05, 0] },
-];
 
 export default function ExerciseCanvas3D({
   exerciseName = 'Backpack curls',
@@ -17,25 +17,35 @@ export default function ExerciseCanvas3D({
   countdown = 0,
   countdownMax = 0,
   paused = false,
+  repIndex = null,
+  totalReps = 1,
+  videoClipUrl = null,
   onExpand = null,
   height = '240px',
   compact = false,
+  showCueCard = !compact,
+  onStatsChange = null,
 }) {
   const containerRef = useRef(null);
   const canvasRef = useRef(null);
 
+  const config = resolveExerciseConfig(exerciseName);
+  const activeVideoUrl = videoClipUrl || config.videoClipUrl || null;
+  const framingPresets = config.cameraFraming.presets;
+
   const [hudStats, setHudStats] = useState(null);
   const [viewIndex, setViewIndex] = useState(0);
 
-  // References to keep Three.js loop independent of React render cycle
   const threeRefs = useRef({
     scene: null,
     camera: null,
     renderer: null,
     controls: null,
     rig: null,
+    loadedClips: [],
     reqId: null,
     clock: new THREE.Clock(),
+    lastFramingKey: null,
   });
 
   const stateRef = useRef({
@@ -44,9 +54,15 @@ export default function ExerciseCanvas3D({
     countdown,
     countdownMax,
     paused,
+    repIndex,
+    totalReps,
   });
+  const onStatsChangeRef = useRef(onStatsChange);
 
-  // Keep stateRef fresh for the RAF loop
+  useEffect(() => {
+    onStatsChangeRef.current = onStatsChange;
+  }, [onStatsChange]);
+
   useEffect(() => {
     stateRef.current = {
       exerciseName,
@@ -54,14 +70,14 @@ export default function ExerciseCanvas3D({
       countdown,
       countdownMax,
       paused,
+      repIndex,
+      totalReps,
     };
-  }, [exerciseName, phase, countdown, countdownMax, paused]);
+  }, [exerciseName, phase, countdown, countdownMax, paused, repIndex, totalReps]);
 
-  // Set camera to preset
   const setCameraView = useCallback((preset) => {
     const { camera, controls } = threeRefs.current;
-    if (!camera || !controls) return;
-
+    if (!camera || !controls || !preset) return;
     camera.position.set(...preset.pos);
     controls.target.set(...preset.target);
     controls.update();
@@ -69,176 +85,249 @@ export default function ExerciseCanvas3D({
 
   const handleToggleView = useCallback(() => {
     setViewIndex((prev) => {
-      const next = (prev + 1) % VIEW_PRESETS.length;
-      setCameraView(VIEW_PRESETS[next]);
+      const next = (prev + 1) % framingPresets.length;
+      setCameraView(framingPresets[next]);
       return next;
     });
-  }, [setCameraView]);
+  }, [framingPresets, setCameraView]);
 
   const handleResetCamera = useCallback(() => {
-    setCameraView(VIEW_PRESETS[viewIndex]);
-  }, [setCameraView, viewIndex]);
+    setCameraView(framingPresets[viewIndex] || framingPresets[0]);
+  }, [framingPresets, setCameraView, viewIndex]);
+
+  // Swap props, load movement animation clip, and auto-frame camera whenever exercise changes
+  useEffect(() => {
+    if (activeVideoUrl) return;
+    let cancelled = false;
+    const cfg = resolveExerciseConfig(exerciseName);
+
+    const { rig, lastFramingKey } = threeRefs.current;
+    if (rig) {
+      updateRigProps(rig, cfg.props, cfg.clipId);
+    }
+
+    if (lastFramingKey !== cfg.framing) {
+      threeRefs.current.lastFramingKey = cfg.framing;
+      setViewIndex(0);
+      setCameraView(cfg.cameraFraming.presets[0]);
+    }
+
+    loadExerciseClips(cfg.clipUrl)
+      .then((clips) => {
+        if (!cancelled) {
+          threeRefs.current.loadedClips = clips || [];
+          if (threeRefs.current.rig) {
+            threeRefs.current.rig.loadedClipId = cfg.clipId;
+          }
+        }
+      })
+      .catch((err) => {
+        console.warn(`Animation clip load deferred (${cfg.clipId}):`, err);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [exerciseName, activeVideoUrl, setCameraView]);
 
   useEffect(() => {
+    if (activeVideoUrl) return undefined;
     const container = containerRef.current;
     const canvas = canvasRef.current;
-    if (!container || !canvas) return;
+    if (!container || !canvas) return undefined;
 
     const width = container.clientWidth || 340;
     const heightPx = container.clientHeight || 240;
+    const initCfg = resolveExerciseConfig(stateRef.current.exerciseName);
+    const initialPreset = initCfg.cameraFraming.presets[0];
+    threeRefs.current.lastFramingKey = initCfg.framing;
 
-    // --- Scene Setup ---
     const scene = new THREE.Scene();
-    // Subtle athletic dark fog for depth
-    scene.fog = new THREE.FogExp2(0x0c1222, 0.18);
+    scene.fog = new THREE.FogExp2(0x0c1222, 0.075);
 
-    // --- Camera ---
-    const camera = new THREE.PerspectiveCamera(44, width / heightPx, 0.1, 20);
-    const initialPreset = VIEW_PRESETS[0];
+    const camera = new THREE.PerspectiveCamera(42, width / heightPx, 0.1, 20);
     camera.position.set(...initialPreset.pos);
 
-    // --- Renderer ---
     const renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: true,
       alpha: true,
       powerPreference: 'high-performance',
     });
+    const dprCap = width < 480 ? 1.5 : 2;
     renderer.setSize(width, heightPx, false);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, dprCap));
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.1;
+    renderer.toneMappingExposure = 1.18;
 
-    // --- Orbit Controls ---
     const controls = new OrbitControls(camera, canvas);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
+    controls.enablePan = false;
     controls.target.set(...initialPreset.target);
-    controls.minDistance = 1.0;
-    controls.maxDistance = 4.2;
-    // Restrict vertical orbit so floor stays grounded
-    controls.maxPolarAngle = Math.PI / 2 + 0.05;
-    controls.minPolarAngle = 0.2;
+    controls.minDistance = 1.05;
+    controls.maxDistance = 4.8;
+    controls.maxPolarAngle = Math.PI / 2 + 0.04;
+    controls.minPolarAngle = 0.18;
     controls.update();
 
-    // --- Studio Lighting for Natural Human Skin ---
-    // Ambient soft fill
-    const ambientLight = new THREE.AmbientLight(0xfff5ea, 1.05);
-    scene.add(ambientLight);
+    // High-contrast 3-point + cool rim studio lighting for clear edge separation
+    const hemiLight = new THREE.HemisphereLight(0xf8fafc, 0x243047, 1.08);
+    scene.add(hemiLight);
 
-    // Warm Key Light (top-front-right studio spotlight)
-    const keyLight = new THREE.DirectionalLight(0xfff8f0, 1.9);
-    keyLight.position.set(2.4, 4.0, 3.0);
+    const keyLight = new THREE.DirectionalLight(0xfff7ed, 2.05);
+    keyLight.position.set(2.3, 4.0, 2.9);
     keyLight.castShadow = true;
     keyLight.shadow.mapSize.width = 1024;
     keyLight.shadow.mapSize.height = 1024;
+    keyLight.shadow.bias = -0.0005;
+    keyLight.shadow.normalBias = 0.02;
+    keyLight.shadow.camera.near = 0.5;
+    keyLight.shadow.camera.far = 12;
     scene.add(keyLight);
 
-    // Soft Neutral Fill Light (softens shadows across torso and arms)
-    const fillLight = new THREE.DirectionalLight(0xe8eef8, 0.85);
-    fillLight.position.set(-2.5, 2.2, 1.8);
+    const fillLight = new THREE.DirectionalLight(0xdbeafe, 0.95);
+    fillLight.position.set(-2.5, 2.2, 1.9);
     scene.add(fillLight);
 
-    // Clean Contour Rim Light (highlights muscular silhouette without unnatural tints)
-    const rimLight = new THREE.DirectionalLight(0xffffff, 0.75);
-    rimLight.position.set(0, 2.8, -2.6);
+    const rimLight = new THREE.DirectionalLight(0xe0f2fe, 1.25);
+    rimLight.position.set(-1.4, 2.9, -2.6);
     scene.add(rimLight);
 
-    // --- Athlete Rig: Initial Mount & Custom Real Human Character Loader ---
+    const backKickLight = new THREE.DirectionalLight(0x99f6e4, 0.42);
+    backKickLight.position.set(1.8, 1.5, -2.2);
+    scene.add(backKickLight);
+
     const initialRig = createAnatomicalMannequin();
+    updateRigProps(initialRig, initCfg.props, initCfg.clipId);
     scene.add(initialRig.root);
 
-    threeRefs.current = {
-      scene,
-      camera,
-      renderer,
-      controls,
-      rig: initialRig,
-      clock: new THREE.Clock(),
-      reqId: null,
-    };
+    const refs = threeRefs.current;
+    refs.scene = scene;
+    refs.camera = camera;
+    refs.renderer = renderer;
+    refs.controls = controls;
+    refs.rig = initialRig;
+    refs.clock = new THREE.Clock();
+    refs.reqId = null;
 
     let isDisposed = false;
     loadRiggedHumanAthlete('/models/human_athlete.glb')
       .then((realAthleteRig) => {
-        if (isDisposed || !threeRefs.current.scene) return;
+        if (isDisposed || !refs.scene) return;
+        const latestCfg = resolveExerciseConfig(stateRef.current.exerciseName);
+        updateRigProps(realAthleteRig, latestCfg.props, latestCfg.clipId);
+        realAthleteRig.loadedClipId = latestCfg.clipId;
         scene.remove(initialRig.root);
         scene.add(realAthleteRig.root);
-        threeRefs.current.rig = realAthleteRig;
+        refs.rig = realAthleteRig;
+        window.__athleteRig = realAthleteRig;
       })
       .catch((err) => {
         console.warn('Real human model load deferred to procedural rig:', err);
       });
 
-    // --- Animation Loop ---
+    loadExerciseClips(initCfg.clipUrl)
+      .then((clips) => {
+        if (!isDisposed) {
+          refs.loadedClips = clips || [];
+          if (refs.rig) {
+            refs.rig.loadedClipId = initCfg.clipId;
+          }
+        }
+      })
+      .catch(() => {});
+
     let lastHudUpdate = 0;
 
     const animate = () => {
-      const { clock, rig: activeRig, controls: activeControls, renderer: activeRenderer, scene: activeScene, camera: activeCamera } = threeRefs.current;
+      const {
+        clock,
+        rig: activeRig,
+        controls: activeControls,
+        renderer: activeRenderer,
+        scene: activeScene,
+        camera: activeCamera,
+        loadedClips,
+      } = refs;
       if (!activeRenderer || !activeScene || !activeCamera) return;
 
       const elapsed = clock.getElapsedTime();
-
       activeControls.update();
 
-      // Read current state
-      const { exerciseName: exName, phase: curPhase, countdown: curCd, countdownMax: curMax, paused: isPaused } = stateRef.current;
+      const {
+        exerciseName: exName,
+        phase: curPhase,
+        countdown: curCd,
+        countdownMax: curMax,
+        paused: isPaused,
+        repIndex: curRep,
+        totalReps: curTotalReps,
+      } = stateRef.current;
 
-      // Calculate normalized progress within the phase
       let progress = 0;
       if (curMax > 0) {
         progress = Math.min(Math.max((curMax - curCd) / curMax, 0), 1);
       }
 
-      // Update Rig Kinematics
       const stats = updateKinematics(
         activeRig,
         exName,
-        { phase: curPhase, progress, paused: isPaused },
-        elapsed
+        {
+          phase: curPhase,
+          progress,
+          paused: isPaused,
+          repIndex: curRep,
+          totalReps: curTotalReps,
+          countdownMax: curMax,
+        },
+        elapsed,
+        loadedClips,
       );
 
-      // Throttle React state updates to ~15fps so React doesn't re-render excessively
       if (stats && elapsed - lastHudUpdate > 0.065) {
         lastHudUpdate = elapsed;
         setHudStats(stats);
+        if (typeof onStatsChangeRef.current === 'function') {
+          onStatsChangeRef.current(stats);
+        }
       }
 
       activeRenderer.render(activeScene, activeCamera);
-      threeRefs.current.reqId = requestAnimationFrame(animate);
+      refs.reqId = requestAnimationFrame(animate);
     };
 
-    threeRefs.current.reqId = requestAnimationFrame(animate);
+    refs.reqId = requestAnimationFrame(animate);
 
-    // --- Responsive Resize Handling ---
     const resizeObserver = new ResizeObserver((entries) => {
-      if (!entries.length || !threeRefs.current.renderer) return;
+      if (!entries.length || !refs.renderer) return;
       const { width: newW, height: newH } = entries[0].contentRect;
       if (newW > 0 && newH > 0) {
-        threeRefs.current.camera.aspect = newW / newH;
-        threeRefs.current.camera.updateProjectionMatrix();
-        threeRefs.current.renderer.setSize(newW, newH, false);
+        refs.camera.aspect = newW / newH;
+        refs.camera.updateProjectionMatrix();
+        refs.renderer.setSize(newW, newH, false);
       }
     });
 
     resizeObserver.observe(container);
 
-    // --- Cleanup ---
     return () => {
       isDisposed = true;
       resizeObserver.disconnect();
-      if (threeRefs.current.reqId) {
-        cancelAnimationFrame(threeRefs.current.reqId);
+      if (refs.reqId) {
+        cancelAnimationFrame(refs.reqId);
       }
-      if (threeRefs.current.controls) {
-        threeRefs.current.controls.dispose();
+      if (refs.rig?.mixer) {
+        refs.rig.mixer.stopAllAction();
       }
-      if (threeRefs.current.renderer) {
-        threeRefs.current.renderer.dispose();
+      if (refs.controls) {
+        refs.controls.dispose();
       }
-      // Traverse and dispose materials and geometries
+      if (refs.renderer) {
+        refs.renderer.dispose();
+      }
       scene.traverse((obj) => {
         if (obj.geometry) obj.geometry.dispose();
         if (obj.material) {
@@ -250,7 +339,21 @@ export default function ExerciseCanvas3D({
         }
       });
     };
-  }, []);
+  }, [activeVideoUrl]);
+
+  // Fallback HUD stats when rendering optional pre-rendered videoClipUrl hook
+  const videoHudStats = activeVideoUrl
+    ? {
+        angleDeg: config.jointMetric.maxDeg,
+        angleLabel: config.jointMetric.label,
+        muscleActivation: 78,
+        activeStep: config.steps[0]?.title || exerciseName,
+        formCue: config.steps[0]?.cue || '',
+        primaryMuscle: config.primaryMuscle,
+      }
+    : null;
+
+  const activePreset = framingPresets[viewIndex] || framingPresets[0];
 
   return (
     <div
@@ -258,20 +361,34 @@ export default function ExerciseCanvas3D({
       className="exercise3d-container"
       style={{ height, position: 'relative' }}
     >
-      <canvas
-        ref={canvasRef}
-        className="exercise3d-canvas"
-        aria-label="3D biomechanical exercise demonstration"
-      />
+      {activeVideoUrl ? (
+        <video
+          src={activeVideoUrl}
+          className="exercise3d-canvas"
+          style={{ objectFit: 'cover' }}
+          autoPlay
+          loop
+          muted
+          playsInline
+          aria-label={`${exerciseName} demonstration video`}
+        />
+      ) : (
+        <canvas
+          ref={canvasRef}
+          className="exercise3d-canvas"
+          aria-label="3D biomechanical exercise demonstration"
+        />
+      )}
 
       <FormOverlayHUD
-        stats={hudStats}
+        stats={activeVideoUrl ? videoHudStats : hudStats}
         exerciseName={exerciseName}
-        onResetCamera={handleResetCamera}
-        onToggleView={handleToggleView}
-        viewAngle={VIEW_PRESETS[viewIndex].name}
+        onResetCamera={activeVideoUrl ? null : handleResetCamera}
+        onToggleView={activeVideoUrl ? null : handleToggleView}
+        viewAngle={activePreset.name}
         onExpand={onExpand}
         compact={compact}
+        showCueCard={showCueCard}
       />
     </div>
   );

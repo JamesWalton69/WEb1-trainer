@@ -450,9 +450,13 @@ check('dates are local, so a UTC-evening workout stays on today', () => {
   assert.equal(stats.completedDates[0], today);
 });
 
-// --- 3D Biomechanical Kinematics Tests ---
+// --- 3D Biomechanical Kinematics & Exercise Catalog Tests ---
+import { existsSync, readFileSync } from 'node:fs';
+
 const { resolveKinematicFamily, EXERCISE_STEP_GUIDES, updateKinematics } =
   await import(pathToFileURL(join(ROOT, 'src', 'components', 'exercise3d', 'kinematics.js')).href);
+const { resolveExerciseConfig, CLIP_DEFINITIONS } =
+  await import(pathToFileURL(join(ROOT, 'src', 'components', 'exercise3d', 'exerciseCatalog.js')).href);
 
 check('kinematic family resolves curls and compound movements', () => {
   assert.equal(resolveKinematicFamily('Backpack curls'), 'curl');
@@ -469,7 +473,7 @@ check('bicep curl step guide has all 4 biomechanical phases', () => {
   assert.equal(steps.length, 4);
   assert.equal(steps[0].step, 1);
   assert.ok(steps[0].cue.length > 0);
-  assert.ok(steps[2].targetElbowDeg >= 135);
+  assert.ok(steps[2].scrub === 0.5);
   assert.ok(steps[3].cue.toLowerCase().includes('negative') || steps[3].cue.toLowerCase().includes('lockout'));
 });
 
@@ -487,12 +491,9 @@ check('kinematics calculation updates angles and activation during bicep curls',
       leftBicep: { scale: { set: () => {} } },
       rightBicep: { scale: { set: () => {} } },
     },
-    materials: {
-      bicepMat: { emissiveIntensity: 0, emissive: { setHex: () => {} } },
-    },
+    materials: {},
   };
 
-  // Simulate multiple animation frames to let 60fps smoothing converge
   let concentric;
   for (let f = 0; f < 30; f++) {
     concentric = updateKinematics(fakeRig, 'Backpack curls', { phase: 'UP', progress: 0.95 }, f * 0.016);
@@ -507,6 +508,75 @@ check('kinematics calculation updates angles and activation during bicep curls',
     eccentric = updateKinematics(fakeRig, 'Backpack curls', { phase: 'REP 1 — DOWN', progress: 0.8 }, 2.0 + f * 0.016);
   }
   assert.ok(eccentric.activeStep.includes('Negative'));
+});
+
+check('every routine, ladder, and builder exercise maps to a baked animation GLB', () => {
+  const routine = JSON.parse(readFileSync(join(ROOT, 'src', 'lib', 'workout-routine.json'), 'utf8'));
+  const allNames = new Set([
+    'Push-ups', 'Incline push-ups', 'Decline push-ups', 'Diamond push-ups',
+    'Pike push-ups', 'Pull-ups', 'Backpack rows', 'Chair dips',
+    'Backpack bicep curls', 'Backpack squats', 'Jump squats', 'Reverse lunges',
+    'Bulgarian split squats', 'Backpack Romanian deadlifts', 'Glute bridges',
+    'Single-leg calf raises', 'Wall sit', 'Plank', 'Side plank',
+    'Leg raises', 'Reverse crunches', 'Bird dogs', 'Dead bugs',
+    'Mountain climbers', 'Burpees', 'Jumping jacks',
+  ]);
+  for (const d of routine.days) {
+    for (const ex of (d.exercises || [])) allNames.add(ex.name);
+    for (const act of (d.activities || [])) {
+      if (!act.name.toLowerCase().includes('full rest')) allNames.add(act.name);
+    }
+  }
+  for (const ladder of Object.values(FAMILY_LADDERS)) {
+    for (const t of ladder.tiers) allNames.add(t.name);
+  }
+
+  for (const name of allNames) {
+    const cfg = resolveExerciseConfig(name);
+    assert.ok(CLIP_DEFINITIONS[cfg.clipId], `Unknown clipId ${cfg.clipId} for ${name}`);
+    const glbPath = join(ROOT, 'public', 'models', 'anims', `${cfg.clipId}.glb`);
+    assert.ok(existsSync(glbPath), `Missing animation GLB for ${name}: ${glbPath}`);
+    assert.ok(cfg.steps.length >= 2, `${name} needs step cues`);
+    assert.ok(cfg.mistakes.length >= 2, `${name} needs mistake cues`);
+  }
+});
+
+check('props swap dynamically per exercise without permanent dumbbells', () => {
+  assert.equal(resolveExerciseConfig('Push-ups').props.curlWeights || 'none', 'none');
+  assert.equal(resolveExerciseConfig('Push-ups').props.mat, true);
+  assert.equal(resolveExerciseConfig('Backpack curls').props.curlWeights, 'dumbbells');
+  assert.equal(resolveExerciseConfig('Water-bottle curls').props.curlWeights, 'bottles');
+  assert.equal(resolveExerciseConfig('Pull-ups').props.pullupBar, true);
+  assert.equal(resolveExerciseConfig('Inverted rows (feet on floor)').props.lowBar, true);
+  assert.equal(resolveExerciseConfig('Chair dips').props.chair, 'behind_dip');
+  assert.equal(resolveExerciseConfig('Bulgarian split squats').props.chair, 'rear_foot');
+  assert.equal(resolveExerciseConfig('Wall sit').props.wall, true);
+  assert.equal(resolveExerciseConfig('Weighted push-ups (backpack)').props.backpack, true);
+});
+
+check('per-rep L/R mirroring, mid-set split, braced holds, and context joint labels work', () => {
+  const fakeRig = { isRiggedModel: false, bones: { pelvis: { position: { y: 0 }, rotation: { x: 0 } } } };
+
+  const bd1 = updateKinematics(fakeRig, 'Bird dogs', { phase: 'REP 1 — DOWN', progress: 0.5, repIndex: 1, totalReps: 10 }, 1.0);
+  const bd2 = updateKinematics(fakeRig, 'Bird dogs', { phase: 'REP 2 — DOWN', progress: 0.5, repIndex: 2, totalReps: 10 }, 2.0);
+  assert.equal(bd1.activeSide, 'L');
+  assert.equal(bd2.activeSide, 'R');
+  assert.equal(bd1.angleLabel, 'Hip/Spine');
+
+  const bssFirst = updateKinematics(fakeRig, 'Bulgarian split squats', { phase: 'REP 3 — DOWN', progress: 0.5, repIndex: 3, totalReps: 10 }, 1.0);
+  const bssSecond = updateKinematics(fakeRig, 'Bulgarian split squats', { phase: 'REP 6 — DOWN', progress: 0.5, repIndex: 6, totalReps: 10 }, 2.0);
+  assert.equal(bssFirst.activeSide, 'L');
+  assert.equal(bssSecond.activeSide, 'R');
+  assert.ok(bssSecond.splitCue.includes('Right'));
+  assert.equal(bssFirst.angleLabel, 'Knee flex');
+
+  const sp1 = updateKinematics(fakeRig, 'Side plank', { phase: 'REP 1 — DOWN', progress: 0.25, countdownMax: 45 }, 1.0);
+  const sp2 = updateKinematics(fakeRig, 'Side plank', { phase: 'REP 1 — DOWN', progress: 0.75, countdownMax: 45 }, 2.0);
+  assert.equal(sp1.activeSide, 'L');
+  assert.equal(sp2.activeSide, 'R');
+
+  const plankRun = updateKinematics(fakeRig, 'Plank', { phase: 'REP 1 — DOWN', progress: 0.4, paused: false }, 3.0);
+  assert.equal(plankRun.angleLabel, 'Core brace');
 });
 
 console.log(`\n${passed} checks passed.`);

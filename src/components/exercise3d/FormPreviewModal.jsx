@@ -1,29 +1,34 @@
 import React, { useState, useEffect } from 'react';
-import { X, Play, Pause, ChevronRight, ChevronLeft, ShieldCheck, AlertCircle, Dumbbell, Sparkles } from 'lucide-react';
+import { X, Play, Pause, ShieldCheck, AlertCircle } from 'lucide-react';
 import ExerciseCanvas3D from './ExerciseCanvas3D';
-import { EXERCISE_STEP_GUIDES, resolveKinematicFamily } from './kinematics';
+import { resolveExerciseConfig, STUDIO_EXERCISE_GROUPS } from './exerciseCatalog';
 
 export default function FormPreviewModal({
   isOpen,
   onClose,
   initialExercise = 'Backpack curls',
+  videoClipUrl = null,
 }) {
   const [prevInitial, setPrevInitial] = useState(initialExercise);
   const [selectedExercise, setSelectedExercise] = useState(initialExercise);
   const [activeStepIdx, setActiveStepIdx] = useState(0);
   const [isDemoPlaying, setIsDemoPlaying] = useState(true);
-  const [demoPhase, setDemoPhase] = useState('REP 1: DOWN');
-  const [demoCountdown, setDemoCountdown] = useState(3);
-  const [demoCountdownMax, setDemoCountdownMax] = useState(3);
+  const [demoPhase, setDemoPhase] = useState('GET READY');
+  const [demoCountdown, setDemoCountdown] = useState(0);
+  const [demoCountdownMax, setDemoCountdownMax] = useState(0);
+  const [liveHudStats, setLiveHudStats] = useState(null);
 
-  // Sync initial exercise when prop changes (React recommended pattern)
   if (initialExercise !== prevInitial) {
     setPrevInitial(initialExercise);
     setSelectedExercise(initialExercise);
     setActiveStepIdx(0);
+    setIsDemoPlaying(true);
+    setDemoPhase('GET READY');
+    setDemoCountdown(0);
+    setDemoCountdownMax(0);
+    setLiveHudStats(null);
   }
 
-  // Close on Escape key
   useEffect(() => {
     const handleKeyDown = (e) => {
       if (e.key === 'Escape' && isOpen) onClose();
@@ -32,67 +37,79 @@ export default function FormPreviewModal({
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [isOpen, onClose]);
 
-  const family = resolveKinematicFamily(selectedExercise);
-  const stepGuide = EXERCISE_STEP_GUIDES[family] || EXERCISE_STEP_GUIDES.curl;
+  const config = resolveExerciseConfig(selectedExercise);
+  const stepGuide = config.steps || [];
+  const mistakes = config.mistakes || [];
 
-  // Automated demonstration timer in modal
-  useEffect(() => {
-    if (!isOpen || !isDemoPlaying) return;
-
-    let timer;
-    if (demoPhase.includes('DOWN')) {
-      timer = setTimeout(() => {
-        setDemoPhase('UP');
-        setDemoCountdown(1.5);
-        setDemoCountdownMax(1.5);
-      }, 3000);
-    } else {
-      timer = setTimeout(() => {
-        setDemoPhase('REP 1: DOWN');
-        setDemoCountdown(3);
-        setDemoCountdownMax(3);
-      }, 1500);
-    }
-
-    return () => clearTimeout(timer);
-  }, [isOpen, isDemoPlaying, demoPhase]);
+  // Build flat option list and inject custom exercise name if not in curated list
+  const allCuratedNames = STUDIO_EXERCISE_GROUPS.flatMap((g) => g.items);
+  const hasSelectedInList = allCuratedNames.includes(selectedExercise);
 
   if (!isOpen) return null;
 
-  const currentStep = stepGuide[activeStepIdx] || stepGuide[0];
+  const effectivePhase = isDemoPlaying ? 'GET READY' : demoPhase;
+  const effectiveCountdown = isDemoPlaying ? 0 : demoCountdown;
+  const effectiveCountdownMax = isDemoPlaying ? 0 : demoCountdownMax;
+
+  const liveStepIdx = isDemoPlaying && liveHudStats?.activeStep
+    ? stepGuide.findIndex((s) => s.title === liveHudStats.activeStep)
+    : -1;
+  const displayStepIdx = isDemoPlaying
+    ? (liveStepIdx >= 0 ? liveStepIdx : 0)
+    : activeStepIdx;
+  const currentStep = stepGuide[displayStepIdx] || stepGuide[0];
+
+  const handleExerciseChange = (nextName) => {
+    setSelectedExercise(nextName);
+    setActiveStepIdx(0);
+    setIsDemoPlaying(true);
+    setDemoPhase('GET READY');
+    setDemoCountdown(0);
+    setDemoCountdownMax(0);
+    setLiveHudStats(null);
+  };
 
   const handleStepSelect = (idx) => {
+    const st = stepGuide[idx];
+    if (!st) return;
     setActiveStepIdx(idx);
     setIsDemoPlaying(false);
-    // When manually selecting a step, set representative phase
-    if (idx === 0) {
-      setDemoPhase('GET READY');
-      setDemoCountdown(0);
+
+    // Scrub directly to the step's exact clip progress using phase + countdown
+    const scrub = st.scrub ?? 0;
+    const isPullConcentric = [
+      'bicep_curl', 'pullup', 'archer_pullup', 'inverted_row',
+      'inverted_row_elevated', 'archer_row', 'bent_over_row',
+    ].includes(config.clipId);
+
+    if (scrub <= 0.5) {
+      const p = scrub / 0.5;
+      setDemoPhase(isPullConcentric ? 'UP' : 'REP 1 — DOWN');
       setDemoCountdownMax(1);
-    } else if (idx === 1 || idx === 2) {
-      setDemoPhase('UP');
-      setDemoCountdown(idx === 2 ? 0.1 : 0.7);
-      setDemoCountdownMax(1.5);
+      setDemoCountdown(1 - p);
     } else {
-      setDemoPhase('REP 1: DOWN');
-      setDemoCountdown(1.5);
-      setDemoCountdownMax(3);
+      const p = (scrub - 0.5) / 0.5;
+      setDemoPhase(isPullConcentric ? 'REP 1 — DOWN' : 'UP');
+      setDemoCountdownMax(1);
+      setDemoCountdown(1 - p);
     }
   };
 
   return (
-    <div className="exercise3d-modal-backdrop" onClick={onClose} role="dialog" aria-modal="true">
+    <div className="exercise3d-modal-backdrop" onClick={onClose} role="dialog" aria-modal="true" aria-label={`${selectedExercise} form guide`}>
       <div
         className="exercise3d-modal-dialog"
         onClick={(e) => e.stopPropagation()}
       >
-        {/* Modal Header */}
+        {/* Modal Header with Exercise Switcher */}
         <div className="exercise3d-modal-header">
           <div className="exercise3d-modal-title-group">
-            <h2 className="exercise3d-modal-title">{selectedExercise} form guide</h2>
+            <h2 className="exercise3d-modal-title">{selectedExercise}</h2>
+            <span className="exercise3d-modal-category">{config.category}</span>
           </div>
 
           <button
+            type="button"
             onClick={onClose}
             className="btn btn-icon"
             aria-label="Close form guide"
@@ -101,42 +118,72 @@ export default function FormPreviewModal({
           </button>
         </div>
 
+        {/* Exercise Switcher Strip */}
+        <div className="exercise3d-switcher-bar">
+          <label className="exercise3d-switcher-label" htmlFor="studio-exercise-select">
+            Movement
+          </label>
+          <select
+            id="studio-exercise-select"
+            className="input exercise3d-switcher-select"
+            value={selectedExercise}
+            onChange={(e) => handleExerciseChange(e.target.value)}
+            aria-label="Switch exercise demonstration"
+          >
+            {!hasSelectedInList && (
+              <option value={selectedExercise}>{selectedExercise}</option>
+            )}
+            {STUDIO_EXERCISE_GROUPS.map((grp) => (
+              <optgroup key={grp.group} label={grp.group}>
+                {grp.items.map((item) => (
+                  <option key={item} value={item}>{item}</option>
+                ))}
+              </optgroup>
+            ))}
+          </select>
+        </div>
+
         {/* Modal Body */}
         <div className="exercise3d-modal-body">
           {/* Main 3D Viewport */}
           <div className="exercise3d-modal-canvas-wrap">
             <ExerciseCanvas3D
               exerciseName={selectedExercise}
-              phase={demoPhase}
-              countdown={demoCountdown}
-              countdownMax={demoCountdownMax}
+              phase={effectivePhase}
+              countdown={effectiveCountdown}
+              countdownMax={effectiveCountdownMax}
               paused={!isDemoPlaying}
-              height="340px"
+              videoClipUrl={videoClipUrl}
+              height="var(--e3d-modal-canvas-h, clamp(205px, 31dvh, 270px))"
+              showCueCard={false}
+              onStatsChange={setLiveHudStats}
             />
 
-            {/* Viewport Play / Pause demo strip */}
             <div className="exercise3d-modal-playback-bar">
               <button
                 type="button"
                 className="btn btn-ghost exercise3d-playback-btn"
                 onClick={() => setIsDemoPlaying((v) => !v)}
               >
-                {isDemoPlaying ? <Pause size={16} /> : <Play size={16} />}
-                <span>{isDemoPlaying ? 'Pause Live Cadence' : 'Resume Auto Cadence'}</span>
+                {isDemoPlaying ? <Pause size={15} /> : <Play size={15} />}
+                <span>{isDemoPlaying ? 'Pause Demo' : 'Resume Demo'}</span>
               </button>
 
-              <span className="exercise3d-modal-drag-tip">
-                Drag to rotate 360°, scroll to zoom
+              <span className="exercise3d-modal-drag-tip only-pointer">
+                Drag · Scroll to zoom
+              </span>
+              <span className="exercise3d-modal-drag-tip only-touch">
+                Swipe · Pinch to zoom
               </span>
             </div>
           </div>
 
-          {/* Interactive Step-by-Step Navigation */}
+          {/* Interactive Step-by-Step Breakdown */}
           <div className="exercise3d-steps-container">
             <div className="exercise3d-steps-header">
               <span className="exercise3d-section-label">Movement breakdown</span>
               <span className="exercise3d-step-counter">
-                Step {activeStepIdx + 1} of {stepGuide.length}
+                Step {displayStepIdx + 1} of {stepGuide.length}
               </span>
             </div>
 
@@ -146,7 +193,7 @@ export default function FormPreviewModal({
                   key={step.step}
                   type="button"
                   onClick={() => handleStepSelect(idx)}
-                  className={`exercise3d-step-pill ${activeStepIdx === idx ? 'active' : ''}`}
+                  className={`exercise3d-step-pill ${displayStepIdx === idx ? 'active' : ''}`}
                 >
                   <span className="exercise3d-step-num">{step.step}</span>
                   <span className="exercise3d-step-name">{step.title}</span>
@@ -154,41 +201,42 @@ export default function FormPreviewModal({
               ))}
             </div>
 
-            {/* Active Step Details Card */}
-            <div className="exercise3d-step-detail-card">
-              <div className="exercise3d-step-detail-header">
-                <ShieldCheck size={18} className="text-accent" />
-                <h4 className="exercise3d-step-detail-title">{currentStep.title}</h4>
+            {currentStep && (
+              <div className="exercise3d-step-detail-card">
+                <div className="exercise3d-step-detail-header">
+                  <ShieldCheck size={18} className="text-accent" />
+                  <h4 className="exercise3d-step-detail-title">{currentStep.title}</h4>
+                </div>
+                <p className="exercise3d-step-detail-cue">{currentStep.cue}</p>
+                <div className="exercise3d-step-detail-meta">
+                  <span className="exercise3d-detail-target">
+                    <span className="text-muted">Target:</span> {currentStep.muscleTarget}
+                  </span>
+                </div>
               </div>
-              <p className="exercise3d-step-detail-cue">{currentStep.cue}</p>
-              <div className="exercise3d-step-detail-meta">
-                <span className="exercise3d-detail-target">
-                  <span className="text-muted">Target:</span> {currentStep.muscleTarget}
-                </span>
-              </div>
-            </div>
+            )}
 
-            {/* Common Mistakes to Avoid */}
-            <div className="exercise3d-mistakes-card">
-              <div className="exercise3d-mistakes-header">
-                <AlertCircle size={16} className="text-warning" />
-                <span>Mistakes to avoid</span>
+            {mistakes.length > 0 && (
+              <div className="exercise3d-mistakes-card">
+                <div className="exercise3d-mistakes-header">
+                  <AlertCircle size={16} className="text-warning" />
+                  <span>Mistakes to avoid</span>
+                </div>
+                <ul className="exercise3d-mistakes-list">
+                  {mistakes.map((m, idx) => (
+                    <li key={idx}>{m}</li>
+                  ))}
+                </ul>
               </div>
-              <ul className="exercise3d-mistakes-list">
-                <li>Never swing your torso or lean back to hoist the weight up.</li>
-                <li>Keep upper arms completely stationary glued to your sides.</li>
-                <li>Do not rush the lowering phase; the 3-second negative drives 50%+ of muscle growth.</li>
-              </ul>
-            </div>
+            )}
           </div>
         </div>
 
-        {/* Modal Footer */}
         <div className="exercise3d-modal-footer">
           <button
+            type="button"
             onClick={onClose}
-            className="btn btn-primary"
-            style={{ width: '100%', justifyContent: 'center' }}
+            className="btn btn-primary exercise3d-modal-close-btn"
           >
             Close guide
           </button>

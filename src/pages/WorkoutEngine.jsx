@@ -10,6 +10,7 @@ import { PHASE_COLORS, getPhaseColor, phaseVars, isPhaseActive } from '../lib/ph
 import { useWakeLock } from '../lib/useWakeLock';
 import ExerciseCanvas3D from '../components/exercise3d/ExerciseCanvas3D';
 import FormPreviewModal from '../components/exercise3d/FormPreviewModal';
+import { resolveExerciseConfig } from '../components/exercise3d/exerciseCatalog';
 
 const defaultPlanDay = resolveWeeklyPlanDay('monday');
 const defaultWorkout = defaultPlanDay.executableRoutine;
@@ -53,7 +54,9 @@ export default function WorkoutEngine() {
   const [overallProgress, setOverallProgress] = useState(0);
   const [countdown, setCountdown] = useState(0);
   const [countdownMax, setCountdownMax] = useState(0);
+  const [repIndex, setRepIndex] = useState(1);
   const [inWarmup, setInWarmup] = useState(false);
+  const halfSpokenRef = useRef(false);
 
   const pausedRef = useRef(false);
   const stoppedRef = useRef(false);
@@ -256,7 +259,14 @@ export default function WorkoutEngine() {
         vibrate(40);
         await interruptibleSleep(3);
 
+        const exCfg = resolveExerciseConfig(ex.name);
+        const splitRep = exCfg.bilateralMode === 'splitMidSet' && ex.reps > 1
+          ? Math.ceil(ex.reps / 2) + 1
+          : null;
+
         for (let s = 1; s <= TIMING.sets; s++) {
+          setRepIndex(1);
+          halfSpokenRef.current = false;
           setPhase(`${ex.name}`);
           setSubInfo(`Set ${s} of ${TIMING.sets}`);
           speak(`Set ${s}`);
@@ -264,15 +274,24 @@ export default function WorkoutEngine() {
 
           for (let r = 1; r <= ex.reps; r++) {
             if (stoppedRef.current) throw new Error("Stopped");
+            setRepIndex(r);
+
+            const isMidSwitch = splitRep !== null && r === splitRep;
+            if (isMidSwitch) {
+              speak("Switch sides");
+            }
+            const sideNote = splitRep !== null
+              ? (r >= splitRep ? ' · Right side' : ' · Left side')
+              : '';
 
             setPhase(`REP ${r} — DOWN`);
-            setSubInfo(`${ex.name} · Set ${s}/${TIMING.sets}`);
+            setSubInfo(`${ex.name} · Set ${s}/${TIMING.sets}${sideNote}`);
             beep(1500);
             vibrate(25);
             await interruptibleSleep(ex.tension);
 
             setPhase("UP");
-            setSubInfo(`${ex.name} · Set ${s}/${TIMING.sets}`);
+            setSubInfo(`${ex.name} · Set ${s}/${TIMING.sets}${sideNote}`);
             beep(500);
             vibrate(25);
             await interruptibleSleep(Math.max(ex.reset, 0.2));
@@ -309,7 +328,7 @@ export default function WorkoutEngine() {
 
       setOverallProgress(100);
       setPhase("COMPLETE");
-      setSubInfo("Amazing work! 🎉");
+      setSubInfo("Amazing work!");
       speak("Session Complete! Great job!");
       vibrate([80, 60, 80, 60, 160]);
 
@@ -414,21 +433,45 @@ export default function WorkoutEngine() {
     return () => window.removeEventListener('keydown', handler);
   }, [togglePause]);
 
-  const ringRadius = 56;
-  const ringCircumference = 2 * Math.PI * ringRadius;
-  const ringProgress = countdownMax > 0 ? countdown / countdownMax : 0;
-  const ringDashOffset = ringCircumference * (1 - ringProgress);
+  // Mid-hold cue for single-rep bilateral split holds (e.g., Side plank)
+  useEffect(() => {
+    if (!currentEx || paused || countdownMax <= 2 || countdown <= 0) return;
+    const cfg = resolveExerciseConfig(currentEx.name);
+    if (
+      cfg.bilateralMode === 'splitMidSet' &&
+      currentEx.reps === 1 &&
+      phase.includes('DOWN') &&
+      countdown <= Math.floor(countdownMax / 2) &&
+      !halfSpokenRef.current
+    ) {
+      halfSpokenRef.current = true;
+      speak('Switch sides');
+    }
+  }, [currentEx, paused, countdown, countdownMax, phase, speak]);
 
   const bgColor = paused ? PHASE_COLORS.PAUSED : getPhaseColor(phase);
   // Pulses only during reps, and never while paused — a breathing screen that
   // is not counting anything reads as "still running".
   const fieldActive = !paused && isPhaseActive(phase);
   const showChrome = !CHROME_FREE_PHASES.includes(phase);
+  const isNextPhase = phase.startsWith('NEXT:');
+  const isTransitionPhase = phase === 'TRANSITION';
+  const nextUpEx = activeWorkout[exIndex + 1] || null;
+  const previewExName = isTransitionPhase ? nextUpEx?.name : currentEx?.name;
+  const previewTotalReps = isTransitionPhase ? (nextUpEx?.reps || 1) : (currentEx?.reps || 1);
+  const show3DCanvas = Boolean(previewExName) && (showChrome || isNextPhase || isTransitionPhase);
+  const hasRemaining = activeWorkout.length > exIndex + 1;
+  const ringBox = show3DCanvas ? 116 : 150;
+  const ringCenter = ringBox / 2;
+  const ringRadius = show3DCanvas ? 44 : 56;
+  const ringCircumference = 2 * Math.PI * ringRadius;
+  const ringProgress = countdownMax > 0 ? countdown / countdownMax : 0;
+  const ringDashOffset = ringCircumference * (1 - ringProgress);
   const wakeLockOn = keepAwake && wakeLock.active;
   return (
     <div
       className={`workout-shell${fieldActive ? ' is-active' : ''}`}
-      style={{ ...phaseVars(bgColor), padding: 'clamp(12px, 4vw, 24px)' }}
+      style={{ ...phaseVars(bgColor) }}
     >
       {/* The colour field itself. Separate elements so the vignette can animate
           and the per-phase flash can remount without touching the wash. */}
@@ -512,46 +555,49 @@ export default function WorkoutEngine() {
         </div>
       </div>
       {/* Main focus card */}
-      <div className="workout-card">
+      <div className={`workout-card${show3DCanvas ? ' has-3d' : ''}`}>
         {currentEx && showChrome && (
           <h2 style={{
-            fontSize: 'clamp(1.05rem, 4vw, 1.4rem)', fontWeight: 800,
+            fontSize: 'clamp(1rem, 3.6vw, 1.28rem)', fontWeight: 800,
             textTransform: 'uppercase', letterSpacing: '0.06em',
-            color: 'rgba(255,255,255,0.9)', marginBottom: '14px',
+            color: 'rgba(255,255,255,0.9)', marginBottom: '10px',
             textAlign: 'center', maxWidth: '100%', overflowWrap: 'break-word',
           }}>
             {currentEx.name}
           </h2>
         )}
 
-        {currentEx && showChrome && (
-          <div style={{ width: '100%', marginBottom: '16px' }}>
+        {show3DCanvas && (
+          <div className="workout-3d-wrap">
             <ExerciseCanvas3D
-              exerciseName={currentEx.name}
+              exerciseName={previewExName}
               phase={phase}
               countdown={countdown}
               countdownMax={countdownMax}
               paused={paused}
+              repIndex={isNextPhase || isTransitionPhase ? 1 : repIndex}
+              totalReps={previewTotalReps}
               onExpand={() => {
                 setPaused(true);
                 setShow3DModal(true);
               }}
-              height="clamp(190px, 30vh, 255px)"
+              height="clamp(150px, 22dvh, 205px)"
+              compact={true}
             />
           </div>
         )}
 
         {countdown > 0 && (
-          <div className="countdown-container" style={{ marginBottom: '20px' }}>
-            <svg width="150" height="150" className="progress-ring" aria-hidden="true">
+          <div className="countdown-container" style={{ marginBottom: show3DCanvas ? '10px' : '20px' }}>
+            <svg width={ringBox} height={ringBox} className="progress-ring" aria-hidden="true">
               <circle
                 className="progress-ring__circle-bg"
-                cx="75" cy="75" r={ringRadius} strokeWidth="7"
+                cx={ringCenter} cy={ringCenter} r={ringRadius} strokeWidth="7"
                 style={{ stroke: 'rgba(0,0,0,0.28)' }}
               />
               <circle
                 className="progress-ring__circle"
-                cx="75" cy="75" r={ringRadius} strokeWidth="7"
+                cx={ringCenter} cy={ringCenter} r={ringRadius} strokeWidth="7"
                 stroke="rgba(255,255,255,0.95)"
                 strokeDasharray={ringCircumference}
                 strokeDashoffset={ringDashOffset}
@@ -559,7 +605,7 @@ export default function WorkoutEngine() {
             </svg>
             <span
               className="countdown-text"
-              style={{ fontSize: 'clamp(2rem, 9vw, 2.75rem)' }}
+              style={{ fontSize: show3DCanvas ? 'clamp(1.7rem, 7vw, 2.2rem)' : 'clamp(2rem, 9vw, 2.75rem)' }}
               aria-live="off"
             >
               {countdown}
@@ -568,7 +614,7 @@ export default function WorkoutEngine() {
         )}
 
         {restQuote && (phase === 'REST' || phase === 'TRANSITION') && (
-          <div style={{ maxWidth: '440px', textAlign: 'center', marginBottom: '16px', padding: '0 8px' }}>
+          <div className="workout-quote-wrap" style={{ maxWidth: '440px', textAlign: 'center', marginBottom: '16px', padding: '0 8px' }}>
             <p style={{ fontStyle: 'italic', color: 'rgba(255,255,255,0.85)', fontSize: '0.95rem', marginBottom: '4px' }}>
               "{restQuote.text}"
             </p>
@@ -588,7 +634,7 @@ export default function WorkoutEngine() {
 
         <div style={{
           display: 'flex', alignItems: 'center', justifyContent: 'center',
-          gap: '14px', marginTop: '24px',
+          gap: '14px', marginTop: show3DCanvas ? '16px' : '24px',
         }}>
           {inWarmup && (
             <button
@@ -681,9 +727,8 @@ export default function WorkoutEngine() {
         </div>
       </div>
 
-      {/* Remaining exercises, pinned to the side. Shows everything before the
-          first exercise starts (exIndex -1), then only what's left. */}
-      {activeWorkout.length > 0 && (
+      {/* Remaining exercises, pinned to the side when items follow. */}
+      {hasRemaining && (
         <div className="workout-remaining">
           <span className="workout-remaining-title">Remaining</span>
           {activeWorkout.slice(exIndex + 1).map((ex, j) => (
@@ -696,7 +741,7 @@ export default function WorkoutEngine() {
       <FormPreviewModal
         isOpen={show3DModal}
         onClose={() => setShow3DModal(false)}
-        initialExercise={currentEx?.name || 'Backpack curls'}
+        initialExercise={previewExName || 'Backpack curls'}
       />
     </div>
   );

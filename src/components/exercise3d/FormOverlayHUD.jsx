@@ -2,7 +2,7 @@ import React from 'react';
 import { Maximize2, RotateCcw, Eye, Activity, Dumbbell } from 'lucide-react';
 
 /**
- * Biomechanical HUD Overlay rendered directly over the 3D canvas
+ * Biomechanical HUD Overlay rendered directly over the 3D canvas.
  */
 export default function FormOverlayHUD({
   stats,
@@ -12,18 +12,38 @@ export default function FormOverlayHUD({
   viewAngle,
   onExpand,
   compact = false,
+  showCueCard = !compact,
 }) {
   if (!stats) return null;
 
-  const { elbowAngleDeg, muscleActivation, activeStep, formCue, primaryMuscle } = stats;
+  const {
+    angleDeg,
+    elbowAngleDeg,
+    angleLabel,
+    muscleActivation,
+    activeStep,
+    formCue,
+    primaryMuscle,
+    activeSide,
+  } = stats;
+
+  const displayAngle = Number.isFinite(angleDeg) ? angleDeg : elbowAngleDeg ?? 0;
+  const displayLabel = angleLabel || 'Elbow flex';
 
   return (
     <div className="exercise3d-hud" aria-hidden="true">
       {/* Top Bar: Exercise & Step Pill */}
       <div className="exercise3d-hud-top">
-        <div className="exercise3d-badge-pill">
-          <Dumbbell size={13} className="text-accent" />
-          <span className="exercise3d-badge-text">{activeStep || exerciseName}</span>
+        <div className="exercise3d-hud-badges">
+          <div className="exercise3d-badge-pill">
+            <Dumbbell size={13} className="text-accent" />
+            <span className="exercise3d-badge-text">{activeStep || exerciseName}</span>
+          </div>
+          {activeSide && (
+            <span className="exercise3d-side-pill">
+              {activeSide === 'L' ? 'Left side' : 'Right side'}
+            </span>
+          )}
         </div>
 
         <div className="exercise3d-hud-actions">
@@ -32,7 +52,7 @@ export default function FormOverlayHUD({
               type="button"
               className="exercise3d-btn-icon"
               onClick={onToggleView}
-              title={`Current: ${viewAngle}. Tap to change angle (Front / Side / 45°)`}
+              title={`Current: ${viewAngle}. Tap to switch camera angle`}
               aria-label="Toggle camera view angle"
             >
               <Eye size={14} />
@@ -57,7 +77,7 @@ export default function FormOverlayHUD({
               type="button"
               className="exercise3d-btn-icon"
               onClick={onExpand}
-              title="Expand 3D Form Studio & Step-by-Step Breakdown"
+              title="Expand 3D Form Studio"
               aria-label="Expand 3D view"
             >
               <Maximize2 size={14} />
@@ -66,11 +86,11 @@ export default function FormOverlayHUD({
         </div>
       </div>
 
-      {/* Middle/Side Badge: Real-time Biomechanical Angle */}
+      {/* Middle/Side Badge: Context-Aware Joint Angle & Load */}
       <div className="exercise3d-hud-readout">
         <div className="exercise3d-angle-gauge">
-          <span className="exercise3d-angle-num">{elbowAngleDeg}°</span>
-          <span className="exercise3d-angle-label">Elbow flex</span>
+          <span className="exercise3d-angle-num">{displayAngle}°</span>
+          <span className="exercise3d-angle-label">{displayLabel}</span>
         </div>
 
         <div className="exercise3d-tension-gauge">
@@ -90,8 +110,8 @@ export default function FormOverlayHUD({
         </div>
       </div>
 
-      {/* Bottom Cue Strip */}
-      {!compact && formCue && (
+      {/* Bottom Cue Strip (hidden by default when unobstructed 3D framing is preferred) */}
+      {showCueCard && formCue && (
         <div className="exercise3d-hud-bottom">
           <div className="exercise3d-form-cue-card">
             <span className="exercise3d-form-cue-title">Form checkpoint</span>
