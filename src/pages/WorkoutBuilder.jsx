@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useRef, useEffect } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { ArrowLeft, Save, Plus, Trash2, GripVertical, RotateCcw, Wand2,
          ChevronUp, ChevronDown, Eye } from 'lucide-react';
@@ -50,6 +50,12 @@ export default function WorkoutBuilder() {
   const [showSmartGen, setShowSmartGen] = useState(false);
   const [smartPrompt, setSmartPrompt] = useState("");
   const [previewEx, setPreviewEx] = useState(null);
+  const saveTimersRef = useRef([]);
+
+  useEffect(() => () => {
+    saveTimersRef.current.forEach((id) => clearTimeout(id));
+    saveTimersRef.current = [];
+  }, []);
 
   const addExercise = () => {
     setExercises([...exercises, { name: "Pushups", reps: 10, tension: 2, reset: 0.5 }]);
@@ -136,10 +142,11 @@ export default function WorkoutBuilder() {
     if (newId) setRoutineId(newId);
     setSaveMsg('Saved successfully');
     setSaving(false);
-    setTimeout(() => {
+    const id = setTimeout(() => {
         setSaveMsg('');
         navigate('/dashboard');
     }, 1500);
+    saveTimersRef.current.push(id);
   };
 
   const resetToDefault = () => {

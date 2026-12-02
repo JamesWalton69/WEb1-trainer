@@ -700,7 +700,7 @@ select.input {
   flex-direction: column;
   align-items: center;
   gap: 10px;
-  --workout-3d-h: clamp(165px, 24dvh, 215px);
+  --workout-3d-h: clamp(150px, 21.5dvh, 196px);
 }
 
 .workout-stage.has-3d {
@@ -742,6 +742,14 @@ select.input {
   text-align: center;
   max-width: 100%;
   overflow-wrap: break-word;
+}
+
+.workout-card .countdown-container {
+  margin-bottom: 16px;
+}
+
+.workout-quote-wrap {
+  margin-bottom: 14px;
 }
 
 .workout-card.has-3d .countdown-container {
@@ -847,20 +855,32 @@ select.input {
 
 .workout-studio-viewport {
   flex: 1 1 auto;
-  min-height: var(--workout-3d-h, 280px);
+  min-height: var(--workout-3d-h, 200px);
+  height: var(--workout-3d-h, 200px);
   position: relative;
-  display: flex;
-  flex-direction: column;
+  overflow: hidden;
 }
 
+/* Pin both container and canvas out of intrinsic flex flow so WebGLRenderer
+   resizes cannot trigger a vertical ResizeObserver ratchet loop on grid stretch. */
 .workout-studio-viewport > .exercise3d-container {
-  flex: 1 1 auto;
-  min-height: var(--workout-3d-h, 280px);
+  position: absolute !important;
+  inset: 0;
+  width: 100%;
+  height: 100% !important;
+  min-height: 0;
   max-width: none;
   margin: 0;
   border: none;
   border-radius: 0;
   box-shadow: none;
+}
+
+.workout-studio-viewport .exercise3d-canvas {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
 }
 
 .workout-studio-cue-bar {
@@ -924,26 +944,29 @@ select.input {
     grid-template-columns: minmax(320px, 0.88fr) minmax(420px, 1.18fr);
     gap: clamp(18px, 2.5vw, 32px);
     align-items: stretch;
-    --workout-3d-h: clamp(290px, 45dvh, 430px);
+    --workout-3d-h: clamp(270px, 44dvh, 410px);
   }
   .workout-stage.has-3d .workout-card {
     max-width: none;
     justify-content: center;
-    padding: clamp(22px, 3vw, 36px);
+    padding: clamp(18px, 2.6vw, 30px);
   }
   .workout-card.has-3d .countdown-container {
     transform: none;
-    margin: 0 0 18px;
+    margin: 0 0 14px;
+  }
+  .workout-card.has-3d .workout-quote-wrap {
+    margin-bottom: 10px;
   }
   .workout-card.has-3d .workout-phase {
     font-size: clamp(2rem, 4.2vw, 3.35rem);
   }
   .workout-card.has-3d .workout-controls-row {
-    margin-top: 20px;
+    margin-top: 18px;
   }
   .workout-card.has-3d .workout-primary-btn {
-    width: 74px;
-    height: 74px;
+    width: 72px;
+    height: 72px;
   }
 }
 
@@ -1336,8 +1359,8 @@ select.input {
   .only-touch { display: none !important; }
 }
 
-/* Landscape phones during a workout: there is no vertical room for the ring,
-   the phase word and the button, so drop the card chrome and shrink the type. */
+/* Landscape phones during a workout: there is no vertical room for the full
+   ring, quotes and wide padding, so scale the ring cleanly and keep pause accessible. */
 @media (max-height: 480px) and (orientation: landscape) {
   .workout-shell {
     gap: 4px;
@@ -1353,10 +1376,10 @@ select.input {
     grid-template-columns: minmax(0, 0.85fr) minmax(0, 1.15fr);
     gap: 10px;
     align-items: stretch;
-    --workout-3d-h: clamp(148px, 48dvh, 210px);
+    --workout-3d-h: clamp(135px, 44dvh, 175px);
   }
   .workout-card {
-    padding: 12px;
+    padding: 6px 12px;
     background: transparent;
     border-color: transparent;
     box-shadow: none;
@@ -1365,25 +1388,37 @@ select.input {
   }
   .workout-card.has-3d {
     max-width: none;
-    padding: 8px 12px;
+    padding: 6px 12px;
     background: rgba(6, 10, 22, 0.34);
     border-color: rgba(255, 255, 255, 0.16);
     justify-content: center;
   }
-  .workout-card.has-3d .workout-quote-wrap,
+  .workout-card .countdown-container {
+    transform: scale(0.54);
+    margin: -37px 0 -35px;
+  }
+  .workout-card .workout-controls-row {
+    margin-top: 6px;
+  }
+  .workout-card .workout-quote-wrap,
   .workout-studio-cue-bar {
     display: none;
   }
   .workout-card-ex-title {
     margin-bottom: 2px;
-    font-size: 0.86rem;
+    font-size: 0.84rem;
+  }
+  .workout-card.has-3d .pill {
+    margin-bottom: 2px !important;
+    padding: 2px 8px;
+    font-size: 0.68rem;
   }
   .workout-card.has-3d .countdown-container {
-    margin: -14px 0 -10px;
-    transform: scale(0.66);
+    transform: scale(0.54);
+    margin: -34px 0 -32px;
   }
   .workout-card.has-3d .workout-phase {
-    font-size: clamp(1.1rem, 4.8dvh, 1.6rem);
+    font-size: clamp(1.05rem, 4.6dvh, 1.45rem);
   }
   .workout-card.has-3d .workout-sub {
     font-size: 0.72rem;
@@ -1393,14 +1428,19 @@ select.input {
     margin-top: 6px;
   }
   .workout-card.has-3d .workout-primary-btn {
-    width: 44px;
-    height: 44px;
+    width: 46px;
+    height: 46px;
   }
   .workout-studio-header {
-    padding: 6px 10px;
+    padding: 5px 10px;
   }
-  .workout-phase { font-size: clamp(1.8rem, 7vh, 2.6rem); }
-  .workout-primary-btn { width: 58px; height: 58px; }
+  .workout-phase { font-size: clamp(1.3rem, 6dvh, 1.9rem); }
+  .workout-sub { margin-top: 2px; font-size: 0.78rem; }
+  .workout-primary-btn { width: 48px; height: 48px; }
+  .workout-rail-bottom {
+    flex-direction: row;
+    gap: 8px;
+  }
 }
 
 /* ===== ACCESSIBILITY ===== */

@@ -214,12 +214,58 @@ export default function ExerciseCanvas3D({
     refs.reqId = null;
 
     let isDisposed = false;
-    loadRiggedHumanAthlete('/models/human_athlete.glb')
-      .then((realAthleteRig) => {
+    const syncRigKinematics = (targetRig, elapsedSec, clips) => {
+      const {
+        exerciseName: exName,
+        phase: curPhase,
+        countdown: curCd,
+        countdownMax: curMax,
+        paused: isPaused,
+        repIndex: curRep,
+        totalReps: curTotalReps,
+      } = stateRef.current;
+      const progress = curMax > 0
+        ? Math.min(Math.max((curMax - curCd) / curMax, 0), 1)
+        : 0;
+      return updateKinematics(
+        targetRig,
+        exName,
+        {
+          phase: curPhase,
+          progress,
+          paused: isPaused,
+          repIndex: curRep,
+          totalReps: curTotalReps,
+          countdownMax: curMax,
+        },
+        elapsedSec,
+        clips,
+      );
+    };
+
+    const initialClipsPromise = loadExerciseClips(initCfg.clipUrl)
+      .then((clips) => {
+        if (!isDisposed) {
+          refs.loadedClips = clips || [];
+          if (refs.rig) {
+            refs.rig.loadedClipId = initCfg.clipId;
+          }
+        }
+        return clips || [];
+      })
+      .catch(() => []);
+
+    Promise.all([loadRiggedHumanAthlete('/models/human_athlete.glb'), initialClipsPromise])
+      .then(([realAthleteRig]) => {
         if (isDisposed || !refs.scene) return;
         const latestCfg = resolveExerciseConfig(stateRef.current.exerciseName);
         updateRigProps(realAthleteRig, latestCfg.props, latestCfg.clipId);
         realAthleteRig.loadedClipId = latestCfg.clipId;
+        // Pose the rigged athlete cleanly before adding it to the scene so the
+        // raw bind-pose frame never flashes while clips finish wiring up.
+        if (Array.isArray(refs.loadedClips) && refs.loadedClips.length > 0) {
+          syncRigKinematics(realAthleteRig, refs.clock.getElapsedTime(), refs.loadedClips);
+        }
         scene.remove(initialRig.root);
         scene.add(realAthleteRig.root);
         refs.rig = realAthleteRig;
@@ -228,17 +274,6 @@ export default function ExerciseCanvas3D({
       .catch((err) => {
         console.warn('Real human model load deferred to procedural rig:', err);
       });
-
-    loadExerciseClips(initCfg.clipUrl)
-      .then((clips) => {
-        if (!isDisposed) {
-          refs.loadedClips = clips || [];
-          if (refs.rig) {
-            refs.rig.loadedClipId = initCfg.clipId;
-          }
-        }
-      })
-      .catch(() => {});
 
     let lastHudUpdate = 0;
 
@@ -257,35 +292,7 @@ export default function ExerciseCanvas3D({
       const elapsed = clock.getElapsedTime();
       activeControls.update();
 
-      const {
-        exerciseName: exName,
-        phase: curPhase,
-        countdown: curCd,
-        countdownMax: curMax,
-        paused: isPaused,
-        repIndex: curRep,
-        totalReps: curTotalReps,
-      } = stateRef.current;
-
-      let progress = 0;
-      if (curMax > 0) {
-        progress = Math.min(Math.max((curMax - curCd) / curMax, 0), 1);
-      }
-
-      const stats = updateKinematics(
-        activeRig,
-        exName,
-        {
-          phase: curPhase,
-          progress,
-          paused: isPaused,
-          repIndex: curRep,
-          totalReps: curTotalReps,
-          countdownMax: curMax,
-        },
-        elapsed,
-        loadedClips,
-      );
+      const stats = syncRigKinematics(activeRig, elapsed, loadedClips);
 
       if (stats && elapsed - lastHudUpdate > 0.065) {
         lastHudUpdate = elapsed;
@@ -318,6 +325,9 @@ export default function ExerciseCanvas3D({
       resizeObserver.disconnect();
       if (refs.reqId) {
         cancelAnimationFrame(refs.reqId);
+      }
+      if (typeof window !== 'undefined' && window.__athleteRig === refs.rig) {
+        window.__athleteRig = null;
       }
       if (refs.rig?.mixer) {
         refs.rig.mixer.stopAllAction();

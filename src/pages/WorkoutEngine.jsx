@@ -113,11 +113,13 @@ export default function WorkoutEngine() {
     // 100 ms slice; a beep in that window would build a fresh AudioContext
     // right after the cleanup closed the old one, and nothing would close it.
     if (mutedRef.current || leftScreenRef.current) return;
-    if (!audioCtxRef.current) {
+    if (!audioCtxRef.current || audioCtxRef.current.state === 'closed') {
       audioCtxRef.current = new (window.AudioContext || window.webkitAudioContext)();
     }
     const ctx = audioCtxRef.current;
-    if (ctx.state === 'suspended') ctx.resume();
+    if (ctx.state === 'suspended') {
+      ctx.resume().catch(() => {});
+    }
     const osc = ctx.createOscillator();
     const gain = ctx.createGain();
     osc.type = 'sine';
@@ -585,7 +587,7 @@ export default function WorkoutEngine() {
           )}
 
           {countdown > 0 && (
-            <div className="countdown-container" style={{ marginBottom: '16px' }}>
+            <div className="countdown-container">
               <svg width={ringBox} height={ringBox} className="progress-ring" aria-hidden="true">
                 <circle
                   className="progress-ring__circle-bg"
@@ -611,7 +613,7 @@ export default function WorkoutEngine() {
           )}
 
           {restQuote && (phase === 'REST' || phase === 'TRANSITION') && (
-            <div className="workout-quote-wrap" style={{ maxWidth: '440px', textAlign: 'center', marginBottom: '14px', padding: '0 8px' }}>
+            <div className="workout-quote-wrap" style={{ maxWidth: '440px', textAlign: 'center', padding: '0 8px' }}>
               <p style={{ fontStyle: 'italic', color: 'rgba(255,255,255,0.85)', fontSize: '0.92rem', marginBottom: '4px' }}>
                 "{restQuote.text}"
               </p>
