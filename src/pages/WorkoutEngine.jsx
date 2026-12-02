@@ -461,10 +461,12 @@ export default function WorkoutEngine() {
   const nextUpEx = activeWorkout[exIndex + 1] || null;
   const previewExName = (isIntroPhase || isTransitionPhase) ? nextUpEx?.name : currentEx?.name;
   const previewTotalReps = (isIntroPhase || isTransitionPhase) ? (nextUpEx?.reps || 1) : (currentEx?.reps || 1);
-  const show3DCanvas = Boolean(previewExName) && (showChrome || isIntroPhase || isNextPhase || isTransitionPhase);
+  // Show the 3D demonstration once before each exercise begins (GET READY / WARM-UP / NEXT / TRANSITION),
+  // then stop 3D rendering while active sets and reps (Set, REP, UP) or REST/COMPLETE run.
+  const show3DCanvas = Boolean(previewExName) && (isIntroPhase || isNextPhase || isTransitionPhase);
   const studioConfig = previewExName ? resolveExerciseConfig(previewExName) : null;
   const studioStepFallback = studioConfig?.steps?.[0] || null;
-  const studioRoleLabel = isIntroPhase ? 'Up first' : isTransitionPhase ? 'Up next' : 'Live form';
+  const studioRoleLabel = isIntroPhase ? 'Up first' : isTransitionPhase ? 'Up next' : 'Form preview';
   const hasRemaining = activeWorkout.length > exIndex + 1;
   // Collapse consecutive identical exercises cleanly into compact counts for the horizontal strip
   const remainingItems = [];
@@ -475,9 +477,9 @@ export default function WorkoutEngine() {
       else remainingItems.push({ name: ex.name, count: 1 });
     }
   }
-  const ringBox = 140;
+  const ringBox = show3DCanvas ? 140 : 150;
   const ringCenter = ringBox / 2;
-  const ringRadius = 52;
+  const ringRadius = show3DCanvas ? 52 : 56;
   const ringCircumference = 2 * Math.PI * ringRadius;
   const ringProgress = countdownMax > 0 ? countdown / countdownMax : 0;
   const ringDashOffset = ringCircumference * (1 - ringProgress);
